@@ -7,45 +7,56 @@ const dbPath = path.join(__dirname, 'food_delivery.db')
 let dbInstance = null
 
 const initializeDB = () => {
+  // ✅ return same instance (singleton)
   if (dbInstance) {
     return dbInstance
   }
 
-  // Create / connect database
-  const db = new Database(dbPath)
+  try {
+    // connect DB
+    const db = new Database(dbPath)
 
-  // Check if database is already initialized
-  const tableCheck = db
-    .prepare(
-      `SELECT name FROM sqlite_master WHERE type='table' AND name='users'`
-    )
-    .get()
+    // check schema exists
+    const tableCheck = db
+      .prepare(
+        `SELECT name 
+         FROM sqlite_master 
+         WHERE type='table' AND name='users'`
+      )
+      .get()
 
-  // If tables not found → initialize schema
-  if (!tableCheck) {
-    console.log('Initializing database schema...')
+    // initialize schema if not exists
+    if (!tableCheck) {
+      console.log('Initializing database schema...')
 
-    const schemaPath = path.join(__dirname, 'schema.sql')
-    const schemaSql = fs.readFileSync(schemaPath, 'utf8')
+      const schemaPath = path.join(__dirname, 'schema.sql')
 
-    db.exec(schemaSql)
+      if (!fs.existsSync(schemaPath)) {
+        throw new Error('schema.sql file not found')
+      }
 
-    // Seed database if seed file exists
-    const seedPath = path.join(__dirname, 'seed.sql')
+      const schemaSql = fs.readFileSync(schemaPath, 'utf8')
+      db.exec(schemaSql)
 
-    if (fs.existsSync(seedPath)) {
-      console.log('Seeding database...')
+      // optional seed
+      const seedPath = path.join(__dirname, 'seed.sql')
 
-      const seedSql = fs.readFileSync(seedPath, 'utf8')
+      if (fs.existsSync(seedPath)) {
+        console.log('Seeding database...')
+        const seedSql = fs.readFileSync(seedPath, 'utf8')
+        db.exec(seedSql)
+      }
 
-      db.exec(seedSql)
+      console.log('Database initialized successfully')
     }
 
-    console.log('Database initialized successfully')
-  }
+    dbInstance = db
+    return dbInstance
 
-  dbInstance = db
-  return dbInstance
+  } catch (err) {
+    console.error('Database initialization error:', err.message)
+    throw err
+  }
 }
 
 module.exports = initializeDB

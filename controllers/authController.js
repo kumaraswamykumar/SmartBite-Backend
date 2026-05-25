@@ -1,214 +1,99 @@
-const bcrypt = require('bcryptjs')
-
-const jwt = require('jsonwebtoken')
 
 const initializeDB = require('../database/db')
+const bcrypt = require('bcryptjs')
+const jwt = require('jsonwebtoken')
+const JWT_SECRET = process.env.JWT_SECRET || 'smart_food_secret'
 
 
 // REGISTER USER
-const registerUser = async (
-  request,
-  response,
-) => {
+const registerUser = async (req, res) => {
   try {
-    const db = await initializeDB()
+    const db = initializeDB()
+    const { name, email, password, role } = req.body
 
-    const {
-      name,
-      email,
-      password,
-      role,
-    } = request.body
-
-    // VALIDATION
-    if (
-      !name ||
-      !email ||
-      !password ||
-      !role
-    ) {
-      return response.status(400).json({
-        error: 'All fields are required',
-      })
+    if (!name || !email || !password || !role) {
+      return res.status(400).json({ error: 'All fields are required' })
     }
 
-    // VALID ROLES
-    const validRoles = [
-      'customer',
-      'owner',
-      'delivery',
-      'admin',
-    ]
-
-    if (!validRoles.includes(role)) {
-      return response.status(400).json({
-        error: 'Invalid role',
-      })
-    }
-
-    // CHECK USER EXISTS
-    const checkUserQuery = `
-      SELECT * FROM users
-      WHERE email = ?
-    `
-
-    const existingUser = await db.get(
-      checkUserQuery,
-      [email],
-    )
-
+    // check if user exists
+    const existingUser = db.prepare('SELECT * FROM users WHERE email = ?').get(email)
     if (existingUser) {
-      return response.status(400).json({
-        error: 'User already exists',
-      })
+      return res.status(400).json({ error: 'User already exists' })
     }
 
-    // HASH PASSWORD
-    const hashedPassword =
-      await bcrypt.hash(password, 10)
+    // hash password
+    const hashedPassword = await bcrypt.hash(password, 10)
 
-    // INSERT USER
-    const createUserQuery = `
-      INSERT INTO users (
-        name,
-        email,
-        password,
-        role
-      )
-      VALUES (?, ?, ?, ?)
-    `
+    // insert user
+    const result = db.prepare(
+      `INSERT INTO users (name, email, password, role) VALUES (?, ?, ?, ?)`
+    ).run(name, email, hashedPassword, role)
 
-    await db.run(createUserQuery, [
-      name,
-      email,
-      hashedPassword,
-      role,
-    ])
-
-    response.status(201).json({
-      message:
-        'User registered successfully',
+    return res.status(201).json({
+      message: 'User registered successfully',
+      userId: Number(result.lastInsertRowid)
     })
   } catch (error) {
-    response.status(500).json({
-      error: error.message,
-    })
+    return res.status(500).json({ error: error.message })
   }
 }
+
 
 
 // LOGIN USER
-const loginUser = async (
-  request,
-  response,
-) => {
+const loginUser = async (req, res) => {
   try {
-    const db = await initializeDB()
+    const db = initializeDB()
+    const { email, password } = req.body
 
-    const {email, password} =
-      request.body
+    if (!email || !password) {
+      return res.status(400).json({ error: 'Email and password are required' })
+    }
 
-    // GET USER
-    const getUserQuery = `
-      SELECT * FROM users
-      WHERE email = ?
-    `
-
-    const user = await db.get(
-      getUserQuery,
-      [email],
-    )
-
+    // find user
+    const user = db.prepare('SELECT * FROM users WHERE email = ?').get(email)
     if (!user) {
-      return response.status(400).json({
-        error: 'Invalid email',
-      })
+      return res.status(400).json({ error: 'User not found' })
     }
 
-    // CHECK PASSWORD
-    const isPasswordMatched =
-      await bcrypt.compare(
-        password,
-        user.password,
-      )
-
-    if (!isPasswordMatched) {
-      return response.status(400).json({
-        error: 'Invalid password',
-      })
+    // check password (bcrypt)
+    const isMatch = await bcrypt.compare(password, user.password)
+    if (!isMatch) {
+      return res.status(400).json({ error: 'Invalid password' })
     }
 
-    // JWT PAYLOAD
-    const payload = {
-      id: user.id,
-      email: user.email,
-      role: user.role,
-    }
-
-    // CREATE TOKEN
+    // create JWT token
     const jwtToken = jwt.sign(
-      payload,
-      process.env.JWT_SECRET,
+      { id: user.id, email: user.email, role: user.role, name: user.name },
+      JWT_SECRET,
+      { expiresIn: '7d' }
     )
 
-    // SEND RESPONSE
-    response.json({
+    return res.json({
+      message: 'Login successful',
       jwtToken,
-      id: user.id,
-      name: user.name,
-      email: user.email,
       role: user.role,
+      name: user.name,
+      email: user.email
     })
   } catch (error) {
-    response.status(500).json({
-      error: error.message,
-    })
+    return res.status(500).json({ error: error.message })
   }
 }
 
-
-// GET USERS
-const getUsers = async (
-  request,
-  response,
-) => {
+// GET ALL USERS (ADMIN)
+const getUsers = async (req, res) => {
   try {
-    const db = await initializeDB()
-
-    const {role} = request.query
-
-    let query = `
-      SELECT
-        id,
-        name,
-        email,
-        role
-      FROM users
-    `
-
-    const params = []
-
-    if (role) {
-      query += ' WHERE role = ?'
-
-      params.push(role)
-    }
-
-    const users = await db.all(
-      query,
-      params,
-    )
-
-    response.json(users)
+    const db = initializeDB()
+    const users = db.prepare('SELECT id, name, email, role FROM users').all()
+    return res.json({ users })
   } catch (error) {
-    response.status(500).json({
-      error: error.message,
-    })
+    return res.status(500).json({ error: error.message })
   }
 }
 
 module.exports = {
   registerUser,
   loginUser,
-  getUsers,
+  getUsers
 }

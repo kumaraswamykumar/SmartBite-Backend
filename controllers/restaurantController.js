@@ -2,7 +2,7 @@ const initializeDB = require('../database/db')
 
 const createRestaurant = async (req, res) => {
   try {
-    const db = await initializeDB()
+    const db = initializeDB()
     const { name, address, cuisine_type, image_url } = req.body
     const owner_id = req.user.id
 
@@ -16,11 +16,11 @@ const createRestaurant = async (req, res) => {
       INSERT INTO restaurants (name, address, cuisine_type, owner_id, rating, image_url)
       VALUES (?, ?, ?, ?, 4.0, ?)
     `
-    const result = await db.run(query, [name, address, cuisine_type, owner_id, defaultImg])
+    const result = db.prepare(query).run(name, address, cuisine_type, owner_id, defaultImg)
 
     res.status(201).json({
       message: 'Restaurant created successfully',
-      restaurantId: result.lastID,
+      restaurantId: Number(result.lastInsertRowid),
     })
   } catch (error) {
     res.status(500).json({ error: error.message })
@@ -29,7 +29,7 @@ const createRestaurant = async (req, res) => {
 
 const getRestaurants = async (req, res) => {
   try {
-    const db = await initializeDB()
+    const db = initializeDB()
     const { search, cuisine } = req.query
 
     let query = 'SELECT * FROM restaurants WHERE 1=1'
@@ -47,7 +47,7 @@ const getRestaurants = async (req, res) => {
 
     query += ' ORDER BY rating DESC'
 
-    const restaurants = await db.all(query, params)
+    const restaurants = db.prepare(query).all(...params)
     res.json(restaurants)
   } catch (error) {
     res.status(500).json({ error: error.message })
@@ -56,18 +56,18 @@ const getRestaurants = async (req, res) => {
 
 const getRestaurantById = async (req, res) => {
   try {
-    const db = await initializeDB()
+    const db = initializeDB()
     const { id } = req.params
 
     const restaurantQuery = 'SELECT * FROM restaurants WHERE id = ?'
-    const restaurant = await db.get(restaurantQuery, [id])
+    const restaurant = db.prepare(restaurantQuery).get(id)
 
     if (!restaurant) {
       return res.status(404).json({ error: 'Restaurant not found' })
     }
 
     const menuQuery = 'SELECT * FROM menu_items WHERE restaurant_id = ?'
-    const menuItems = await db.all(menuQuery, [id])
+    const menuItems = db.prepare(menuQuery).all(id)
 
     res.json({
       ...restaurant,

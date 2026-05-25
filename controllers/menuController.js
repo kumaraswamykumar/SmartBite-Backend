@@ -3,13 +3,13 @@ const initializeDB = require('../database/db')
 // Helper function to check if the current user owns the restaurant that the menu item belongs to
 const checkRestaurantOwnership = async (db, restaurantId, ownerId) => {
   const query = 'SELECT owner_id FROM restaurants WHERE id = ?'
-  const restaurant = await db.get(query, [restaurantId])
-  return restaurant && restaurant.owner_id === ownerId
+  const restaurant = db.prepare(query).get(restaurantId)
+  return restaurant && Number(restaurant.owner_id) === Number(ownerId)
 }
 
 const createMenuItem = async (req, res) => {
   try {
-    const db = await initializeDB()
+    const db = initializeDB()
     const { restaurant_id, name, description, price, category, image_url, is_available } = req.body
     const ownerId = req.user.id
 
@@ -33,11 +33,11 @@ const createMenuItem = async (req, res) => {
       INSERT INTO menu_items (restaurant_id, name, description, price, category, image_url, is_available)
       VALUES (?, ?, ?, ?, ?, ?, ?)
     `
-    const result = await db.run(query, [restaurant_id, name, description, price, category, defaultImg, available])
+    const result = db.prepare(query).run(restaurant_id, name, description, price, category, defaultImg, available)
 
     res.status(201).json({
       message: 'Menu item created successfully',
-      menuItemId: result.lastID,
+      menuItemId: Number(result.lastInsertRowid),
     })
   } catch (error) {
     res.status(500).json({ error: error.message })
@@ -46,14 +46,14 @@ const createMenuItem = async (req, res) => {
 
 const updateMenuItem = async (req, res) => {
   try {
-    const db = await initializeDB()
+    const db = initializeDB()
     const { id } = req.params
     const { name, description, price, category, image_url, is_available } = req.body
     const ownerId = req.user.id
 
     // Find the menu item
     const itemQuery = 'SELECT * FROM menu_items WHERE id = ?'
-    const item = await db.get(itemQuery, [id])
+    const item = db.prepare(itemQuery).get(id)
     if (!item) {
       return res.status(404).json({ error: 'Menu item not found' })
     }
@@ -80,15 +80,15 @@ const updateMenuItem = async (req, res) => {
       SET name = ?, description = ?, price = ?, category = ?, image_url = ?, is_available = ?
       WHERE id = ?
     `
-    await db.run(updateQuery, [
+    db.prepare(updateQuery).run(
       updatedName,
       updatedDescription,
       updatedPrice,
       updatedCategory,
       updatedImg,
       updatedAvailable,
-      id,
-    ])
+      id
+    )
 
     res.json({ message: 'Menu item updated successfully' })
   } catch (error) {
@@ -98,13 +98,13 @@ const updateMenuItem = async (req, res) => {
 
 const deleteMenuItem = async (req, res) => {
   try {
-    const db = await initializeDB()
+    const db = initializeDB()
     const { id } = req.params
     const ownerId = req.user.id
 
     // Find the menu item
     const itemQuery = 'SELECT * FROM menu_items WHERE id = ?'
-    const item = await db.get(itemQuery, [id])
+    const item = db.prepare(itemQuery).get(id)
     if (!item) {
       return res.status(404).json({ error: 'Menu item not found' })
     }
@@ -116,7 +116,7 @@ const deleteMenuItem = async (req, res) => {
     }
 
     const deleteQuery = 'DELETE FROM menu_items WHERE id = ?'
-    await db.run(deleteQuery, [id])
+    db.prepare(deleteQuery).run(id)
 
     res.json({ message: 'Menu item deleted successfully' })
   } catch (error) {

@@ -1,55 +1,56 @@
 const initializeDB = require('../database/db')
 
+// ASSIGN DELIVERY
 const assignDelivery = async (req, res) => {
   try {
-    const db = await initializeDB()
+    const db = initializeDB()
+
     const { order_id, delivery_partner_id } = req.body
 
     if (!order_id || !delivery_partner_id) {
-      return res.status(400).json({ error: 'Order ID and Delivery Partner ID are required' })
+      return res.status(400).json({
+        error: 'Order ID and Delivery Partner ID are required',
+      })
     }
 
-    // Verify delivery partner exists and has delivery role
-    const partner = await db.get(
-      'SELECT id, name, role FROM users WHERE id = ?',
-      [delivery_partner_id]
-    )
+    const partner = db
+      .prepare('SELECT id, name, role FROM users WHERE id = ?')
+      .get(delivery_partner_id)
 
-    if (!partner) {
-      return res.status(404).json({ error: 'Delivery partner not found' })
+    if (!partner || partner.role !== 'delivery') {
+      return res.status(400).json({
+        error: 'Invalid delivery partner',
+      })
     }
 
-    if (partner.role !== 'delivery') {
-      return res.status(400).json({ error: 'Selected user is not a delivery partner' })
-    }
+    const order = db
+      .prepare('SELECT id FROM orders WHERE id = ?')
+      .get(order_id)
 
-    // Verify order exists
-    const order = await db.get('SELECT id FROM orders WHERE id = ?', [order_id])
     if (!order) {
-      return res.status(404).json({ error: 'Order not found' })
+      return res.status(404).json({
+        error: 'Order not found',
+      })
     }
 
-    // Begin transaction
-    await db.run('BEGIN TRANSACTION')
+    const transaction = db.transaction(() => {
+      db.prepare(
+        `UPDATE orders 
+         SET delivery_partner_id = ?, status = 'Out for Delivery'
+         WHERE id = ?`
+      ).run(delivery_partner_id, order_id)
 
-    // Update order with delivery partner
-    await db.run(
-      'UPDATE orders SET delivery_partner_id = ? WHERE id = ?',
-      [delivery_partner_id, order_id]
-    )
+      db.prepare(
+        `INSERT OR REPLACE INTO deliveries
+         (order_id, delivery_partner_id, status, updated_at)
+         VALUES (?, ?, 'Assigned', CURRENT_TIMESTAMP)`
+      ).run(order_id, delivery_partner_id)
+    })
 
-    // Insert or update delivery entry
-    await db.run(`
-      INSERT INTO deliveries (order_id, delivery_partner_id, status, updated_at)
-      VALUES (?, ?, 'Assigned', CURRENT_TIMESTAMP)
-      ON CONFLICT(order_id)
-      DO UPDATE SET delivery_partner_id = excluded.delivery_partner_id, status = 'Assigned', updated_at = CURRENT_TIMESTAMP
-    `, [order_id, delivery_partner_id])
-
-    await db.run('COMMIT')
+    transaction()
 
     res.json({
-      message: 'Delivery partner assigned successfully',
+      message: 'Delivery assigned successfully',
       delivery: {
         order_id,
         delivery_partner_id,
@@ -57,50 +58,55 @@ const assignDelivery = async (req, res) => {
       },
     })
   } catch (error) {
-    try {
-      const db = await initializeDB()
-      await db.run('ROLLBACK')
-    } catch (_) {}
     res.status(500).json({ error: error.message })
   }
 }
 
+// GET DELIVERY HISTORY
 const getMyDeliveries = async (req, res) => {
   try {
-    const db = await initializeDB()
+    const db = initializeDB()
     const partnerId = req.user.id
 
-    const query = `
-      SELECT d.id as delivery_id, d.status as delivery_status, d.updated_at,
-             o.id as order_id, o.status as order_status, o.total_amount, o.created_at as order_created_at,
-             r.name as restaurant_name, r.address as restaurant_address,
-             u.name as customer_name, u.email as customer_email
+    const deliveries = db.prepare(`
+      SELECT 
+        d.id as delivery_id,
+        d.status as delivery_status,
+        d.updated_at,
+
+        o.id as order_id,
+        o.status as order_status,
+        o.total_amount,
+        o.created_at,
+
+        r.name as restaurant_name,
+        r.address as restaurant_address,
+
+        u.name as customer_name,
+        u.email as customer_email
+
       FROM deliveries d
       JOIN orders o ON d.order_id = o.id
       JOIN restaurants r ON o.restaurant_id = r.id
       JOIN users u ON o.customer_id = u.id
       WHERE d.delivery_partner_id = ?
       ORDER BY d.id DESC
-    `
-    const deliveries = await db.all(query, [partnerId])
+    `).all(partnerId)
 
-    // Fetch order items for each delivery
-    const deliveriesWithItems = []
-    for (const del of deliveries) {
-      const itemsQuery = `
-        SELECT oi.*, mi.name as item_name
+    const result = deliveries.map((del) => {
+      const items = db.prepare(`
+        SELECT 
+          oi.quantity,
+          mi.name as item_name
         FROM order_items oi
         JOIN menu_items mi ON oi.menu_item_id = mi.id
         WHERE oi.order_id = ?
-      `
-      const items = await db.all(itemsQuery, [del.order_id])
-      deliveriesWithItems.push({
-        ...del,
-        items,
-      })
-    }
+      `).all(del.order_id)
 
-    res.json(deliveriesWithItems)
+      return { ...del, items }
+    })
+
+    res.json(result)
   } catch (error) {
     res.status(500).json({ error: error.message })
   }
